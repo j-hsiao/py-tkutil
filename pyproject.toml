@@ -1,3 +1,9 @@
 [build-system]
-requires = ["setuptools", "jhsiao-namespace @ git+https://github.com/j-hsiao/py-namespace.git"]
+requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = 'jhsiao-tkutil'
+version = '0.0.3'
+author = 'Jason Hsiao'
+author_email = 'oaishnosaj@gmail.com'

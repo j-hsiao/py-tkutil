@@ -52,7 +52,7 @@ class Function(object):
     def register(self, tk):
         """Register this function with tk instance.
 
-        After registration, str(self) can be used as a Tcl command.
+        After registration, self.name can be used as a Tcl command.
         """
         tk.createcommand(self.name, self.tcall)
     def unregister(self, tk):

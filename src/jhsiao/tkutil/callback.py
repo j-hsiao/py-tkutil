@@ -10,18 +10,6 @@ from jhsiao.tkutil.function import Function
 
 lg = logging.getLogger(__name__)
 
-class BoundCallback(object):
-    def __init__(self, func, parent):
-        self.func = func
-        self.parent = parent
-
-    def __call__(self, *args, **kwargs):
-        return self.func(*args, **kwargs)
-
-    def __str__(self):
-        """Tcl script"""
-        pass
-
 def hexint(s):
     return int(s, 16)
 
@@ -122,45 +110,15 @@ def tkbool(s):
     return (s in ('0', 'no', 'false')) or bool(s)
 
 # percent subs, argnames: (sub, convert)
-subs = {
-    ('serial', 'serialnum', ): ('#', int),
-    ('A', 'chr', ): ('A', str),
-    ('a', 'above', ): ('a', str),
-    ('B', 'border', 'borderwidth'): ('B', int),
-    ('b', 'button', 'mousebutton'): ('b', int),
-    ('c', 'count'): ('c', int),
-    ('D', 'delta'): ('D', int),
-    ('d', 'data'): ('d', str),
-    ('E', 'sendevent'): ('E', int),
-    ('f', 'focus'): ('f', tkbool),
-    ('h', 'height'): ('h', int),
-    ('i', 'hex'): ('i', hexint),
-    ('k', 'keycode'): ('k', int),
-    ('K', 'keysym'): ('K', str),
-    ('M', 'matched_binds'): ('M', int),
-    ('m', 'mode'): ('m', str),
-    ('N', 'keynum'): ('N', int),
-    ('o', 'override'): ('o', tkbool),
-    ('P', 'property'): ('P', str),
-    ('p', 'place'): ('p', str),
-    ('R', 'root'): ('R', str),
-    ('s', 'state'): ('s', State),
-    ('S', 'subwindow'): ('S', hexint),
-    ('T', 'evtype'): ('T', EvType),
-    ('t', 'time', 'msec'): ('t', int),
-    ('W', 'widget'): ('W', str),
-    ('w', 'width'): ('w', int),
-    ('X', 'rootx'): ('X', int),
-    ('Y', 'rooty'): ('Y', int),
-    ('x',): ('x', int),
-    ('y',): ('y', int),
-}
-subs = {
-    name: info
-    for names, info in subs.items()
-    for name in names
-}
-
+class Subs(dict):
+    def __init__(self, d):
+        for ks, v in d.items():
+            if isinstance(ks, str):
+                ks = [ks]
+            for k in ks:
+                self[k] = v
+            if v[0].isalpha():
+                self[v[0]] = v
 try:
     inspect.signature
     def args(f):
@@ -176,38 +134,66 @@ except AttributeError:
             except Exception:
                 return inspect.getargspec(f.__call__).args[1:]
 
-def identity(x):
-    return x
-def tcl_args(f):
-    """Return substitution code list and conversion func list.
-
-    Codes and funcs are determined by the argument name which should match
-    a key in `subs`, one of the %* script substitutions in a tk binding.
-    On the first non-match, stop parsing args.  All remaining args are
-    assigned no code and the identity conversion function.
-
-    Trailing sequence of unrecognized arguments will have no corresponding
-    codes/funcs.
-    Any other unrecognized arg will have None as code and identity as
-    conversion function.
-    """
-    codes = []
-    funcs = []
-    for arg in args(f):
-        code, func = subs.get(arg, (None, identity))
-        codes.append(code)
-        funcs.append(func)
-    while codes and codes[-1] is None:
-        funcs.pop()
-        codes.pop()
-    return codes, funcs
-
 class Callback(Function):
-    def __init__(self, tags, events, func, codes, cvt):
+    """A callback function.
+
+    A Callback function is a Function that also provides script and bscript
+    attrs.  `codes` contains substitution codes for the script.
+
+    script: 'self.name subs...'
+    bscript: Wrap script in 'if {"[script]" == "break"} {break}' to allow
+             early callback termination.
+    """
+    def __init__(self, func, codes, cvt):
+        """Initialize Callback.
+
+        func: the function to wrap.
+        codes: substitution codes.
+        cvt: argument conversion functions.
+        """
         super(Callback, self).__init__(func, cvt)
+        self.codes = codes
+    def __getattr__(self, attr):
+        try:
+            if attr == 'script':
+                parts = [self.name]
+                codes = self.codes
+                if None in codes:
+                    codes = codes[:codes.index(None)]
+                parts.extend(codes)
+                ret = self.script = ' %'.join(parts)
+                return ret
+            elif attr == 'bscript':
+                ret = self.bscript = self.script.join(['if {"[', ']" == "break"} {break};'])
+                return ret
+        except Exception:
+            lg.exception('Callback attr calculation error: %s', attr)
+        return super(Callback, self).__getattr__(attr)
+
+class BindCallback(Callback):
+    """A callback for an Tk event binding."""
+    def __init__(self, tags, events, func, codes, cvt):
+        """Initialize BindCallback.
+
+        tags: Sequence of bindtags.
+        events: Sequence of bind sequences like '<Button-1>'.
+        func: the function to wrap.
+        codes: substitution codes.
+        cvt: argument conversion functions.
+        """
+        super(BindCallback, self).__init__(func, codes, cvt)
         self.tags = tags
         self.events = events
-        self.codes = codes
+
+    def __get__(self, inst, tp):
+        try:
+            nfunc = self.func.__get__(inst, tp)
+        except Exception:
+            return self
+        if getattr(nfunc, '__self__', None) is not None:
+            return BindCallback(self.tags, self.events, nfunc, self.codes[1:], self.cvt[1:])
+        else:
+            return self
 
     def bind(self, tk, *specs, **kwargs):
         """Bind this callback to each of combination of tags/events.
@@ -275,43 +261,114 @@ class Callback(Function):
         kwargs.setdefault('op', '-')
         return self.bind(tk, *specs, **kwargs)
 
-    def __getattr__(self, attr):
-        try:
-            if attr == 'script':
-                parts = [self.name]
-                codes = self.codes
-                if None in codes:
-                    codes = codes[:codes.index(None)]
-                parts.extend(codes)
-                ret = self.script = ' %'.join(parts)
-                return ret
-            elif attr == 'bscript':
-                ret = self.bscript = self.script.join(['if {"[', ']" == "break"} {break};'])
-                return ret
-        except Exception:
-            lg.exception('Callback attr calculation error: %s', attr)
-        return super(Callback, self).__getattr__(attr)
+    @staticmethod
+    def wrap(*specs):
+        return callback(*specs)
+    subs = Subs({
+        ('serial', 'serialnum'): ('#', int),
+        'chr': ('A', str),
+        'above': ('a', str),
+        ('border', 'borderwidth'): ('B', int),
+        ('button', 'mousebutton'): ('b', int),
+        'count': ('c', int),
+        ('delta', 'scrolldelta'): ('D', int),
+        'data': ('d', str),
+        'sendevent': ('E', int),
+        'focus': ('f', tkbool),
+        'height': ('h', int),
+        'hex': ('i', hexint),
+        'keycode': ('k', int),
+        'keysym': ('K', str),
+        'matched_binds': ('M', int),
+        'mode': ('m', str),
+        'keynum': ('N', int),
+        'override': ('o', tkbool),
+        'property': ('P', str),
+        'place': ('p', str),
+        'root': ('R', str),
+        'state': ('s', State),
+        'subwindow': ('S', hexint),
+        'evtype': ('T', EvType),
+        ('time', 'msec'): ('t', int),
+        'widget': ('W', str),
+        'width': ('w', int),
+        'rootx': ('X', int),
+        'rooty': ('Y', int),
+        'x': ('x', int),
+        'y': ('y', int),
+    })
 
+
+class ValCallback(Callback):
+    """Validation callback.
+
+    Use `ValCallback.script` as `validatecommand`.
+
+    NOTE: Tkinter seems to wrap `validatecommand` if it is not a str.
+    This means ValCallback.script must be explicitly used as the value
+    or the resulting validation will not be given any of the substitution
+    arguments.
+    """
     def __get__(self, inst, tp):
         try:
             nfunc = self.func.__get__(inst, tp)
         except Exception:
             return self
         if getattr(nfunc, '__self__', None) is not None:
-            return Callback(self.tags, self.events, nfunc, self.codes[1:], self.cvt[1:])
+            return ValCallback(nfunc, self.codes[1:], self.cvt[1:])
         else:
             return self
 
     @staticmethod
     def wrap(*specs):
-        return callback(*specs)
+        return validator(*specs)
+    subs = Subs({
+        'action': ('d', int), #0=delete, 1=add, -1=other
+        'index': ('i', int), #index of the change
+        ('pending', 'after'): ('P', str), #the string if valid
+        ('current', 'before'): ('s', str), #the string before the change
+        'change': ('S', str), # the change (added or deleted char if any)
+        'valstate': ('v', str), # widget.cget('validate')
+        'valtype': ('V', str), # the validation trigger
+        'widget': ('W', str),
+    })
 
-def _callback(tags, events, cvt, func):
+
+def identity(x):
+    return x
+def tcl_args(f, tp=BindCallback):
+    """Return substitution code list and conversion func list.
+
+    Codes and funcs are determined by the argument name which should match
+    a key in `tp.subs`.   Unknown argument names will be assigned the
+    identity function.
+
+    Trailing sequence of unrecognized arguments will have no corresponding
+    codes/funcs.
+    Any other unrecognized arg will have None as code and identity as
+    conversion function.
+    """
+    codes = []
+    funcs = []
+    for arg in args(f):
+        code, func = tp.subs.get(arg, (None, identity))
+        codes.append(code)
+        funcs.append(func)
+    while codes and codes[-1] is None:
+        funcs.pop()
+        codes.pop()
+    return codes, funcs
+
+def _wrap(tp, extra, cvt, func):
     _func = func
     if isinstance(func, (staticmethod, classmethod)):
         _func = func.__func__
-    subs, cvts = tcl_args(_func)
-    return Callback(tags, events, func, subs, (cvt if cvt else cvts))
+    subs, cvts = tcl_args(_func, tp)
+    args = list(extra)
+    args.append(func)
+    args.append(subs)
+    args.append(cvt if cvt else cvts)
+    return tp(*args)
 
 def parse_specs(specs):
     """Parse specs and return (tags, events, cvts)
@@ -356,4 +413,9 @@ def callback(*specs):
     Unknown arguments will be left as is and assigned an identity
     function.
     """
-    return functools.partial(_callback, *parse_specs(specs))
+    tags, events, cvts = parse_specs(specs)
+    return functools.partial(_wrap, BindCallback, (tags, events), cvts)
+
+def validator(*cvt):
+    """Same as callbacks, but use validation substitutions instead."""
+    return functools.partial(_wrap, ValCallback, (), cvt)

@@ -8,7 +8,7 @@ def check(X, Y, x, y, T):
 subs, cvt = callback.tcl_args(check)
 assert subs == list('XYxyT')
 
-c = callback.Callback([], [], check, subs, cvt)
+c = callback.Callback(check, subs, cvt)
 print(c.name)
 print(c.script)
 print(c)
@@ -20,7 +20,7 @@ def check(X, Y, x, y, T, someotherarg):
 subs, cvt = callback.tcl_args(check)
 assert subs == list('XYxyT')
 
-c = callback.Callback([], [], check, subs, cvt)
+c = callback.Callback(check, subs, cvt)
 print(c.name)
 print(c.script)
 print(c)
@@ -117,12 +117,12 @@ inst.z.bind(r)
 Dummy2.y.bind(r, '<Control-Button-1>')
 
 @callback.callback('<Control-Button-1>', '.')
-def before():
-    print('before action!')
+def before(time, serial, button):
+    print('before action!', (time, serial, button))
 
 @callback.callback('<Control-Button-1>', '.')
-def after():
-    print('after action!')
+def after(time, serial, button):
+    print('after action!', (time, serial, button))
 
 assert r.bind('<Control-Button-1>') == Dummy2.y.bscript
 after.bind(r, op='+')
@@ -155,15 +155,27 @@ after.bind(r, op='+')
 assert r.bind('<Control-Button-1>') == ' '.join([before.bscript, Dummy2.y.bscript, after.bscript])
 
 
+# fewer converters than args
+# remainders should remain as strs.
 @callback.Function.wrap(int, int)
-def checkit(a, b, c):
-    return a,b,c
+def checkit(*args):
+    return args
 r << checkit
 assert r.call(checkit, 1, 2, 3) == (1,2,'3')
 
 
 l = tk.Label(r, text='Escape to finish\nrawclick: instance\nshift+click: Dummy\ncontrol+click: Dummy2\nshift+control+click: static')
 l.grid(row=0, column=0, sticky='nsew')
+
+
+@callback.validator()
+def numonly(before, after, change):
+    print(repr(before), '-->', repr(after))
+    return change.isdigit()
+r << numonly
+e = tk.Entry(r, validatecommand=numonly.script, validate='all')
+e.grid(row=1, column=0, sticky='nsew')
+
 r.minsize(300,300)
 r.call('after', 10000, 'destroy .')
 r.mainloop()

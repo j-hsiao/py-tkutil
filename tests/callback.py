@@ -33,18 +33,24 @@ class Dummy(object):
     @callback.callback('<Button-1>', '.')
     def x(self, x, y, *args):
         print(self.info, x, y, args)
+        assert isinstance(x, int)
+        assert isinstance(y, int)
         return self.info, x, y, args
 
     @callback.callback('<Shift-Button-1>', '.')
     @classmethod
     def y(cls, x, y, *args):
         print(cls.info, x, y, args)
+        assert isinstance(x, int)
+        assert isinstance(y, int)
         return cls.info, x, y, args
 
     @callback.callback('<Control-Shift-Button-1>', '.')
     @staticmethod
     def z(x, y, *args):
         print(x, y, args)
+        assert isinstance(x, int)
+        assert isinstance(y, int)
         return 'static', x, y, args
 
 Dummy.info = Dummy.__name__
@@ -94,10 +100,7 @@ assert str(inst.x) == str(inst.x)
 r = tk.Tk()
 r.withdraw()
 
-inst.x.register(r)
-Dummy.y.register(r)
-Dummy2.y.register(r)
-Dummy.z.register(r)
+r << inst.x << Dummy.y << Dummy2.y << Dummy.z
 
 # empty tuple python return is parsed as empty string by r.call.
 assert r.call(inst.x, 1, 2) == (inst.info, 1, 2, '')
@@ -113,12 +116,51 @@ inst.y.bind(r)
 inst.z.bind(r)
 Dummy2.y.bind(r, '<Control-Button-1>')
 
-@callback.callback('+<Control-Button-1>', '.')
-def doit():
-    print('Additional action!')
-print('should not be empty...')
-doit.bind(r)
-print(r.bind('<Control-Button-1>'))
+@callback.callback('<Control-Button-1>', '.')
+def before():
+    print('before action!')
+
+@callback.callback('<Control-Button-1>', '.')
+def after():
+    print('after action!')
+
+assert r.bind('<Control-Button-1>') == Dummy2.y.bscript
+after.bind(r, op='+')
+assert r.bind('<Control-Button-1>') == ' '.join([Dummy2.y.bscript, after.bscript])
+
+after.unbind(r)
+assert r.bind('<Control-Button-1>') == Dummy2.y.bscript
+
+Dummy2.y.unbind(r, '<Control-Button-1>')
+assert r.bind('<Control-Button-1>') == ''
+
+Dummy2.y.bind(r, '<Control-Button-1>')
+assert r.bind('<Control-Button-1>') == Dummy2.y.bscript
+
+after.bind(r, op='+')
+assert r.bind('<Control-Button-1>') == ' '.join([Dummy2.y.bscript, after.bscript])
+
+after.bind(r, op='9')
+assert r.bind('<Control-Button-1>') == ' '.join([Dummy2.y.bscript, after.bscript])
+
+before.bind(r, op='[')
+assert r.bind('<Control-Button-1>') == ' '.join([before.bscript, Dummy2.y.bscript, after.bscript])
+
+before.bind(r, op='0')
+assert r.bind('<Control-Button-1>') == ''
+
+Dummy2.y.bind(r, '<Control-Button-1>')
+before.bind(r, op='[')
+after.bind(r, op='+')
+assert r.bind('<Control-Button-1>') == ' '.join([before.bscript, Dummy2.y.bscript, after.bscript])
+
+
+@callback.Function.wrap(int, int)
+def checkit(a, b, c):
+    return a,b,c
+r << checkit
+assert r.call(checkit, 1, 2, 3) == (1,2,'3')
+
 
 l = tk.Label(r, text='Escape to finish\nrawclick: instance\nshift+click: Dummy\ncontrol+click: Dummy2\nshift+control+click: static')
 l.grid(row=0, column=0, sticky='nsew')

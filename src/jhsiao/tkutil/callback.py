@@ -6,7 +6,7 @@ import platform
 import tkinter as tk
 import types
 
-from jhsiao.tkutil import function
+from jhsiao.tkutil.function import Function
 
 lg = logging.getLogger(__name__)
 
@@ -202,62 +202,78 @@ def tcl_args(f):
         codes.pop()
     return codes, funcs
 
-class Callback(function.Function):
+class Callback(Function):
     def __init__(self, tags, events, func, codes, cvt):
         super(Callback, self).__init__(func, cvt)
         self.tags = tags
         self.events = events
         self.codes = codes
 
-    def bind(self, tk, *specs):
+    def bind(self, tk, *specs, **kwargs):
         """Bind this callback to each of combination of tags/events.
 
         tk: the tk instance.
         specs: specs to override current ones.  If an event sequence
         begins with +, then add to the binding, else overwrite.
-        """
-        self.register(tk)
 
+        kwargs:
+        op: str
+            ''  overwrite any existing bindings (the default).
+            '+' Add at end of existing bindings.
+            '[' Add at beginning of existing bindings.
+            '-' Remove the first instance of this binding.
+                NOTE: This is a dumb removal.  Generally, it should work,
+                but if the bind script has been manipulated to be more complex,
+                it might not work.
+            '0' Delete entire binding, leaving it empty.
+        register: bool, default True.  Call self.register() if the default
+                  operation is not removal.
+        """
         tags, events, _ = parse_specs(specs)
         tags = tags if tags else self.tags
         events = events if events else self.events
+        default = str(kwargs.get('op', ''))
+        if kwargs.get('register', True) and default != '-':
+            self.register(tk)
         for tag in tags:
             for event in events:
-                if event.startswith('+'):
-                    event = event[1:]
+                mid = event.find('<')
+                if mid > 0:
+                    op = event[:mid]
+                    event = event[mid:]
+                else:
+                    op = default
+                if op in ('+', '['):
                     orig = tk.bind_class(tag, event)
                     if orig and orig.strip():
-                        if orig.rstrip().endswith(';'):
-                            tk.bind_class(tag, event,  ' '.join([orig, self.bscript]))
+                        if op == '+':
+                            sep = ' ' if orig.rstrip().endswith(';') else '; '
+                            tk.bind_class(tag, event,  sep.join([orig, self.bscript]).strip())
                         else:
-                            tk.bind_class(tag, event,  '; '.join([orig, self.bscript]))
+                            tk.bind_class(tag, event,  ' '.join([self.bscript, orig]).strip())
                         continue
-                    else:
-                        print('add but orig was empty')
-                tk.bind_class(tag, event, self.bscript)
-
-    def unbind(self, tk, *specs):
-        """Unbind this callback from tk instance.
-
-        specs is same as `self.bind()`
-        If an event sequence begins with '+', then remove only this
-        binding. Otherwise remove all.
-        """
-        tags, events, _ = parse_specs(specs)
-        tags = tags if tags else self.tags
-        events = events if events else self.events
-        for tag in tags:
-            for event in events:
-                if event.startswith('+'):
-                    event = event[1:]
-                    cur = tk.bind_class(tag, event)
-                    if self.bscript in cur:
-                        before, after = cur.split(self.bscript, 1)
-                        tk.bind_class(
-                            tag, event, ' '.join([before.rstrip(), after.lstrip()])
-                        )
-                else:
+                elif op == '-':
+                    orig = tk.bind_class(tag, event)
+                    if self.bscript in orig:
+                        newscript = ' '.join(filter(
+                            None, [_.strip() for _ in orig.split(self.bscript, 1)]))
+                        tk.bind_class(tag, event, newscript)
+                    continue
+                elif op == '0':
                     tk.unbind_class(tag, event)
+                    continue
+                elif op:
+                    lg.warning(
+                        'Unknown bind operation %r. Ignore binding %r for %r',
+                        op, event, tag)
+                    continue
+                tk.bind_class(tag, event, self.bscript)
+        return self
+
+    def unbind(self, tk, *specs, **kwargs):
+        """Same as self.bind(), but default operation is '-'."""
+        kwargs.setdefault('op', '-')
+        return self.bind(tk, *specs, **kwargs)
 
     def __getattr__(self, attr):
         try:
@@ -270,7 +286,7 @@ class Callback(function.Function):
                 ret = self.script = ' %'.join(parts)
                 return ret
             elif attr == 'bscript':
-                ret = self.bscript = 'if {{"[{}]" == "break"}} {{break}}'.format(self.script)
+                ret = self.bscript = self.script.join(['if {"[', ']" == "break"} {break};'])
                 return ret
         except Exception:
             lg.exception('Callback attr calculation error: %s', attr)
@@ -286,6 +302,10 @@ class Callback(function.Function):
         else:
             return self
 
+    @staticmethod
+    def wrap(*specs):
+        return callback(*specs)
+
 def _callback(tags, events, cvt, func):
     _func = func
     if isinstance(func, (staticmethod, classmethod)):
@@ -294,6 +314,14 @@ def _callback(tags, events, cvt, func):
     return Callback(tags, events, func, subs, (cvt if cvt else cvts))
 
 def parse_specs(specs):
+    """Parse specs and return (tags, events, cvts)
+
+    tags: str items in spec that are not events.
+    events: str items in spec that match '[op]<...>' where op is a
+            `Callback.bind` op and <...> is a tk bind event sequence.
+    cvts: conversion functions.  There should generally be 1 per
+          argument of a wrapped function.
+    """
     tags = []
     events = []
     cvts = []
@@ -307,13 +335,25 @@ def parse_specs(specs):
     return tags, events, cvts
 
 def callback(*specs):
-    """Create a decorator for a function.
+    """Return a decorator for a function.
 
-    spec can be:
+    This works with instance methods, `classmethod`,
+    and `staticmethod` in classes.
+
+    Each spec can be:
     * a bind tag string
-    * an event binding sequence
+    * an event binding sequence ('<event>')
     * a conversion function for an argument.
-    Items are classified sequentially and placed into corresponding list.
-    Sequence of conversion functions will replace the auto-parsed one.
+
+    Items are classified sequentially and placed into a corresponding
+    list maintaining order.  Any provided sequence of conversion
+    functions will replace the default one generated from the argnames
+    of the decorated function.
+
+    By default, function arguments matching the Tcl bind script
+    substitutions or longer name in `subs` will have a default
+    conversion function assigned to it.
+    Unknown arguments will be left as is and assigned an identity
+    function.
     """
     return functools.partial(_callback, *parse_specs(specs))

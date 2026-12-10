@@ -1,8 +1,10 @@
 import functools
 import logging
 lg = logging.getLogger(__name__)
+
 class Function(object):
     """A function that can be called in python or tcl."""
+
     def __init__(self, func, cvt):
         self.func = func
         self.cvt = cvt
@@ -48,6 +50,28 @@ class Function(object):
             raise
 
     def register(self, tk):
+        """Register this function with tk instance.
+
+        After registration, str(self) can be used as a Tcl command.
+        """
         tk.createcommand(self.name, self.tcall)
     def unregister(self, tk):
+        """Unregister this function with tk instance."""
         tk.deletecommand(self.name)
+
+    def __rlshift__(self, tk):
+        """Register with tk << Function syntax."""
+        self.register(tk)
+        return tk
+    def __rrshift(self, tk):
+        """Unregister with tk >> Function syntax."""
+        self.unregister(tk)
+        return tk
+
+    @staticmethod
+    def _wrap(cvt, func):
+        return Function(func, cvt)
+    @staticmethod
+    def wrap(*cvt):
+        """Return a function decorator."""
+        return functools.partial(Function._wrap, cvt)

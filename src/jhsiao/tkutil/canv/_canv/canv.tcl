@@ -15,6 +15,11 @@ namespace eval tku {
 
 	oo::class create Canvas {
 		superclass tku::WidgetWrapper
-		variable [info class variables tku::WidgetWrapper]
+		variable {*}[info class variables tku::WidgetWrapper]
+
+		method setup {} {
+			tku::Point setup $_name
+		}
+
 	}
 }

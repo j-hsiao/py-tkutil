@@ -1,23 +1,14 @@
 # Wrap existing tk objects for extra functionality.
-# These do not create/destroy.
-
+# These do not automatically create/destroy.
 package require Tk
 package require TkuPoint
 
 namespace eval tku {
-	oo::class create WidgetWrapper {
-		variable _name
-		constructor {name} { set _name $name }
-		method name {} {return $_name}
-	}
-
 	oo::class create Canvas {
-		superclass tku::WidgetWrapper
-		variable {*}[info class variables tku::WidgetWrapper]
-
+		variable canvas
+		constructor {canv} { set canvas $canv }
 		method setup {} {
-			tku::Point setup $_name
+			tku::Point setup $canvas
 		}
-
 	}
 }

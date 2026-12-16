@@ -1,53 +1,49 @@
-package require Tk
+package require TkuItem
 
 namespace eval tku {
 	oo::class create Point {
-		variable canvas _id
+		superclass tku::CanvasItem
+		variable {*}[info class variables tku::CanvasItem]
 
 		# construct with [canvas [id]].
 		# Create a new Point if no id.
-		constructor {args} {
-			set nargs [llength $args]
-			if {$nargs < 1} {
-				error "Point requires at least canvas id."
-			}
-			set canvas [lindex $args 0]
-			if {$nargs > 1} {
-				set _id [lindex $args 1]
-			} else {
-				set _id [
-					$canvas create oval 0 0 10 10 \
-						-tags tkuPoint \
-						-activewidth 5 \
-						-stipple gray25 \
-						-activefill black
+		constructor {canv {id_ {}}} {
+			if {![string length $id_]} {
+				set id_ [
+					$canv create oval 0 0 10 10 \
+					-tags tkuPoint \
+					-activewidth 5 \
+					-stipple gray25 \
+					-activefill black \
 				]
 			}
+			next $canv $id_
 		}
 
 		method setup {} {
-			$canvas addtag tkuPoint withtag $_id
+			$canvas addtag tkuPoint withtag $id
 			set opts {}
-			if {![$canvas itemcget $_id -activewidth]} {
-				lappend opts -activewidth [expr {[$canvas itemcget $_id -width]+5}]
+			if {![$canvas itemcget $id -activewidth]} {
+				lappend opts -activewidth [expr {[$canvas itemcget $id -width]+5}]
 			}
-			set fill [$canvas itemcget $_id -activefill]
+			set fill [$canvas itemcget $id -activefill]
 			if {![string length $fill]} {
-				set fill [$canvas itemcget $_id -fill]
+				set fill [$canvas itemcget $id -fill]
 				if {![string length $fill]} {
-					set fill [$canvas itemcget $_id -outline]
+					set fill [$canvas itemcget $id -outline]
 				}
 				lappend opts -activefill $fill
 			}
-			if {![string length [$canvas itemcget $_id -stipple]]} {
+			if {![string length [$canvas itemcget $id -stipple]]} {
 				lappend opts -stipple gray25
 			}
-			if {[llength $opts]} { $canvas itemconfigure $_id {*}${opts} }
+			if {[llength $opts]} { $canvas itemconfigure $id {*}${opts} }
 		}
 
 		self method setup {canvas} {
-			$canvas bind tkuPoint <Button-1> [subst {
+			$canvas bind tkuPoint <Button-1> [subst -novariable {
 				set [self namespace]::prexy {%x %y}
+				%W raise current all
 			}]
 
 			$canvas bind tkuPoint <B1-Motion> [subst -novariables {
@@ -57,42 +53,31 @@ namespace eval tku {
 			}]
 		}
 
-		method id {} {
-			return $_id
-		}
 		method x {} {
-			lassign [$canvas coords $_id] l t r b
+			lassign [$canvas coords $id] l t r b
 			return [expr {($l+$r)/2}]
 		}
 		method y {} {
-			lassign [$canvas coords $_id] l t r b
+			lassign [$canvas coords $id] l t r b
 			return [expr {($t+$b)/2}]
 		}
-		method radius {} {
-			lassign [$canvas coords $_id] l t r b
-			return [expr {($b-$t)/2}]
+		method xy {} {
+			lassign [$canvas coords $id] l t r b
+			return [list [expr {($l+$r)/2}] [expr {($t+$b)/2}]]
+		}
+		method radius {{r {}}} {
+			if [string length $r] {
+				lassign [my xy] x y
+				$canvas coords $id {*}[lmap e {$x-$r $y-$r $x+$r $y+$r} {expr $e}]
+			} else {
+				lassign [$canvas coords $id] l t r b
+				return [expr {($b-$t)/2}]
+			}
 		}
 
 		method moveto {x y} {
 			set r [my radius]
-			$canvas coords $_id \
-			[expr {$x-$r}] \
-			[expr {$y-$r}] \
-			[expr {$x+$r}] \
-			[expr {$y+$r}] \
-		}
-	}
-}
-
-namespace eval tku::point {
-	variable ppos
-
-	proc prep {canv} {
-		$canv bind tku:canv:point <Button-1> {set tku::point::ppos "%x %y"}
-		$canv bind tku:canv:point <B1-Motion> {
-			lassign ${tku::point::ppos} x y
-			%W move current [expr %x-$x] [expr %y-$y]
-			set tku::point::ppos "%x %y"
+			$canvas coords $id {*}[lmap e {$x-$r $y-$r $x+$r $y+$r} {expr $e}]
 		}
 	}
 }

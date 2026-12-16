@@ -23,15 +23,22 @@ r.eval(
 c.addtag('tkuPoint', 'withtag', o1)
 
 c.tag_bind(o1, '<Double-Button-1>', '''
-set pt [tku::Point new %W current]
 try {
-    puts "point is at [$pt "
+    tku::with [tku::Point new %W current] pt
+    puts "point is at [$pt x] [$pt y]"
+    puts "  bbox: [$pt bbox]"
+    puts "  pt0: [$pt point 0]"
+    puts "  pt1: [$pt point 1]"
+    $pt move 10 0
+    $pt radius [expr [$pt radius]+1]
+} on error {e} {
+    puts "Error! $e"
 } finally {
     $pt destroy
 }
 ''')
 
 r.bind('<Escape>', 'destroy .')
-r.call('after', 1000, '$pt moveto 100 100')
+r.call('after', 1000, 'try {$pt moveto 100 100} on error {e} {puts $e}')
 
 r.mainloop()

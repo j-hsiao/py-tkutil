@@ -4,4 +4,4 @@ from jhsiao.tkutil.pkg import pkgpath
 
 
 def load(r):
-    pkgpath(r, __file__, '_canv', 'tku:canv')
+    pkgpath(r, __file__, '_canv', 'TkuCanv')

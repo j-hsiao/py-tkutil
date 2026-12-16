@@ -1,5 +1,4 @@
 package require Tk
-package provide tku:canv:point 0.0.1
 
 namespace eval tku {
 	oo::class create Point {

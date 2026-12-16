@@ -2,9 +2,7 @@
 # These do not create/destroy.
 
 package require Tk
-package provide tku:canv 0.0.1
-
-package require tku:canv:point
+package require TkuPoint
 
 namespace eval tku {
 	oo::class create WidgetWrapper {
